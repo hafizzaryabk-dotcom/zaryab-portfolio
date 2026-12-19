@@ -73,10 +73,10 @@ export function HeroSection({ onContactClick }: HeroSectionProps) {
       <div className="relative z-20 w-full flex justify-between items-end px-6 md:px-10 pb-7 sm:pb-8 md:pb-10 gap-4">
         <FadeIn delay={0.35} y={20}>
           <p
-            className="text-[#D7E2EA] font-light uppercase tracking-wide leading-snug max-w-[200px] sm:max-w-[290px] md:max-w-[360px]"
-            style={{ fontSize: 'clamp(0.72rem, 1.25vw, 1.25rem)' }}
+            className="text-[#D7E2EA] font-light uppercase tracking-wide leading-snug max-w-[220px] sm:max-w-[330px] md:max-w-[420px]"
+            style={{ fontSize: 'clamp(0.72rem, 1.2vw, 1.15rem)' }}
           >
-            Website designer &amp; manager at Qurtuba Builders and Developers · 10 years experience
+            Web designer, digital marketer &amp; operations manager helping businesses build clarity online and run smoothly behind the scenes.
           </p>
         </FadeIn>
 

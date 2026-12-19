@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const PORTRAIT_FRAMES: Record<string, string> = {
   rest: '/src/assets/images/zaryab_portrait_rest_1797712300969.jpg',
@@ -28,27 +28,28 @@ type ActStep = [string, number, number, ActExtra?];
 export function LivingPortrait() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const fallbackRef = useRef<HTMLImageElement>(null);
   const flyRef = useRef<SVGSVGElement>(null);
   const handRef = useRef<SVGSVGElement>(null);
+  const [canvasReady, setCanvasReady] = useState(false);
 
   useEffect(() => {
     const wrap = wrapRef.current;
     const canvas = canvasRef.current;
-    const fallback = fallbackRef.current;
     const fly = flyRef.current;
     const hand = handRef.current;
-    if (!wrap || !canvas || !fallback || !fly || !hand) return;
+    if (!wrap || !canvas || !fly || !hand) return;
 
     const gl = canvas.getContext('webgl', {
       alpha: true,
       premultipliedAlpha: true,
       antialias: true,
+      preserveDrawingBuffer: false,
     });
     if (!gl) return;
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let disposed = false;
+    let contextLost = false;
     let rafId = 0;
 
     // 72x72 elastic damped wave mesh constants
@@ -150,6 +151,7 @@ export function LivingPortrait() {
     for (let k = 0; k < count; k++) {
       restX[k] = rest[k * 2];
       restY[k] = rest[k * 2 + 1];
+      dyn[k * 3 + 2] = 1;
     }
 
     const idx = new Uint16Array(N * N * 6);
@@ -193,15 +195,18 @@ export function LivingPortrait() {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.clearColor(0, 0, 0, 0);
 
-    // Sync canvas backing size immediately (don't wait for async ResizeObserver)
-    const syncCanvasSize = () => {
+    // Sync canvas backing size only when dimensions actually change (prevents blanking framebuffer)
+    const syncCanvasSize = (): boolean => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const b = canvas.getBoundingClientRect();
-      if (b.width > 0 && b.height > 0) {
-        canvas.width = Math.round(b.width * dpr);
-        canvas.height = Math.round(b.height * dpr);
-        gl.viewport(0, 0, canvas.width, canvas.height);
-      }
+      if (b.width <= 0 || b.height <= 0) return false;
+      const nextW = Math.round(b.width * dpr);
+      const nextH = Math.round(b.height * dpr);
+      if (canvas.width === nextW && canvas.height === nextH) return false;
+      canvas.width = nextW;
+      canvas.height = nextH;
+      gl.viewport(0, 0, nextW, nextH);
+      return true;
     };
     syncCanvasSize();
 
@@ -297,15 +302,30 @@ export function LivingPortrait() {
       }
     };
 
-    // Texture loader
+    // Texture loader — pre-decode image off-thread before uploading to WebGL (with 1 automatic retry)
     const tex: Record<string, WebGLTexture> = {};
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    const loadImg = (src: string) =>
+    const loadImg = (src: string, retries = 1): Promise<HTMLImageElement | null> =>
       new Promise<HTMLImageElement | null>((resolve) => {
         const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = () => resolve(null);
+        img.decoding = 'async';
+        img.onload = async () => {
+          try {
+            if (typeof img.decode === 'function') await img.decode();
+          } catch {
+            // onload already succeeded; proceed with texture upload
+          }
+          resolve(img);
+        };
+        img.onerror = () => {
+          if (retries > 0) {
+            setTimeout(() => {
+              void loadImg(src, retries - 1).then(resolve);
+            }, 250);
+          } else {
+            resolve(null);
+          }
+        };
         img.src = src;
       });
 
@@ -395,19 +415,27 @@ export function LivingPortrait() {
       return v > 0.72 ? 'chin' : 'cheek';
     };
 
-    // Viewport-normalized gaze direction picker with hysteresis (prevents flickering on diagonals)
+    // Viewport-normalized gaze direction picker with hysteresis + debounce (prevents flickering on diagonals)
     let currentGazeDir: GazeDir = 'rest';
-    const pickGazeDir = (gx: number, gy: number): GazeDir => {
+    let pendingGazeDir: GazeDir = 'rest';
+    let pendingGazeSince = 0;
+    const pickGazeDir = (gx: number, gy: number, now: number): GazeDir => {
       const mag = Math.hypot(gx, gy);
-      if (mag < 0.12) return 'rest';
-      const ax = Math.abs(gx);
-      const ay = Math.abs(gy);
-      // Slight hysteresis so diagonal movements feel silky smooth
-      const bias = currentGazeDir === 'left' || currentGazeDir === 'right' ? 0.85 : 1.15;
-      if (ax >= ay * bias) {
-        return gx < 0 ? 'left' : 'right';
+      let candidate: GazeDir = 'rest';
+      if (mag >= 0.13) {
+        const ax = Math.abs(gx);
+        const ay = Math.abs(gy);
+        const bias = currentGazeDir === 'left' || currentGazeDir === 'right' ? 0.85 : 1.15;
+        candidate = ax >= ay * bias ? (gx < 0 ? 'left' : 'right') : gy < 0 ? 'up' : 'down';
       }
-      return gy < 0 ? 'up' : 'down';
+      if (candidate !== pendingGazeDir) {
+        pendingGazeDir = candidate;
+        pendingGazeSince = now;
+      }
+      if (candidate !== currentGazeDir && now - pendingGazeSince >= 70) {
+        return candidate;
+      }
+      return currentGazeDir;
     };
 
     // Animated SVG props
@@ -585,10 +613,20 @@ export function LivingPortrait() {
 
     const showFrame = (name: string, ms: number, now: number) => {
       if (!tex[name] || name === faceB) return;
-      faceA = (now - fadeT) / fadeMs > 0.5 ? faceB : faceA;
+      const nextMs = Math.min(120, Math.max(40, ms));
+      const progress = Math.min(1, Math.max(0, (now - fadeT) / fadeMs));
+      if (name === faceA && progress < 1) {
+        // Reverse smoothly from the exact current blend weight without snapping back to rest
+        faceA = faceB;
+        faceB = name;
+        fadeT = now - (1 - progress) * nextMs;
+        fadeMs = nextMs;
+        return;
+      }
+      faceA = progress >= 0.5 ? faceB : faceA;
       faceB = name;
       fadeT = now;
-      fadeMs = Math.min(70, Math.max(1, ms));
+      fadeMs = nextMs;
     };
 
     const setFace = (name: string, ms: number) => {
@@ -850,7 +888,35 @@ export function LivingPortrait() {
     );
     io.observe(canvas);
 
-    const ro = new ResizeObserver(syncCanvasSize);
+    const drawMesh = (now: number) => {
+      if (contextLost || !tex.rest) return;
+      gl.bindBuffer(gl.ARRAY_BUFFER, dynBuf);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, dyn);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, tex[faceA] || tex.rest);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, tex[faceB] || tex.rest);
+      gl.uniform1f(uFade, Math.min(1, Math.max(0, (now - fadeT) / fadeMs)));
+      gl.uniform2f(uLean, leanX, leanY);
+      gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+    };
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost);
+    canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+    const ro = new ResizeObserver(() => {
+      if (syncCanvasSize() && ready) {
+        drawMesh(performance.now());
+      }
+    });
     ro.observe(canvas);
 
     // Main render loop
@@ -859,7 +925,7 @@ export function LivingPortrait() {
       rafId = requestAnimationFrame(frame);
       const dt = Math.min(0.04, (now - last) / 1000);
       last = now;
-      if (!ready || !visible) return;
+      if (!ready || !visible || contextLost) return;
 
       const f = (r: number) => 1 - Math.exp(-dt * r);
       speed *= Math.exp(-dt * 6);
@@ -922,29 +988,32 @@ export function LivingPortrait() {
       if (act) {
         want = null;
       } else if (pressed) {
-        want = pull > 0.13 ? 'angry' : pull > 0.025 ? 'shock' : 'rest';
+        want = pull > 0.13 ? 'angry' : pull > 0.025 ? 'shock' : null;
       } else if (moodFace && now < moodUntil) {
         want = moodFace;
       } else if (shake > 0.65) {
         want = 'shock';
-      } else if (zone && now - zoneSince > 110) {
+      } else if (zone && now - zoneSince > 180) {
         if (zone === 'mouth') want = 'grin';
         else if (zone === 'eyeL') want = 'wink';
         else want = 'rest';
       }
-      if (want) setFace(want, want === 'rest' ? 70 : 65);
+      if (want) setFace(want, want === 'rest' ? 85 : 75);
 
       // Eye tracking & automatic blinking whenever resting
       if (logical === 'rest') {
         if (wantEyes) {
-          setEye(wantEyes, 55);
+          setEye(wantEyes, 65);
         } else if (blinkStep >= 0) {
-          const s = ((now - blinkT) / 68) | 0;
+          const s = ((now - blinkT) / 70) | 0;
           if (s !== blinkStep) {
             blinkStep = s;
-            if (s === 0) setEye('closed', 24);
-            else if (s === 1) setEye('closed', 24);
-            else blinkStep = -1;
+            if (s === 0) setEye('closed', 45);
+            else if (s === 1) setEye('closed', 45);
+            else {
+              blinkStep = -1;
+              setEye(pickGazeDir(smoothGX, smoothGY, now), 65);
+            }
           }
         } else {
           let gx = smoothGX;
@@ -957,13 +1026,13 @@ export function LivingPortrait() {
             gx = 0;
             gy = 1;
           }
-          setEye(pickGazeDir(gx, gy), 50);
+          setEye(pickGazeDir(gx, gy, now), 65);
 
           if (now > nextBlink) {
             blinkStep = 0;
             blinkT = now;
-            setEye('closed', 24);
-            nextBlink = now + 2200 + Math.random() * 2600;
+            setEye('closed', 45);
+            nextBlink = now + 2400 + Math.random() * 2800;
           }
         }
       }
@@ -1023,39 +1092,36 @@ export function LivingPortrait() {
         dyn[o++] = sh;
       }
 
-      gl.bindBuffer(gl.ARRAY_BUFFER, dynBuf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, dyn);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, tex[faceA] || tex.rest);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, tex[faceB] || tex.rest);
-      gl.uniform1f(uFade, Math.min(1, (now - fadeT) / fadeMs));
-      gl.uniform2f(uLean, leanX, leanY);
-      gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_SHORT, 0);
+      drawMesh(now);
     };
 
-    // Load all 12 aligned frames (starts rendering as soon as rest + gaze core are ready)
+    // Preload AND upload ALL 12 aligned frames before revealing WebGL canvas (zero mid-animation pops or fallback flashes)
     (async () => {
-      const base = await loadImg(PORTRAIT_FRAMES.rest);
-      if (!base || disposed) return;
-      upload('rest', base);
-      buildHitMap(base);
+      const entries = await Promise.all(
+        Object.entries(PORTRAIT_FRAMES).map(async ([name, src]) => {
+          const img = await loadImg(src);
+          return [name, img] as const;
+        })
+      );
+      if (disposed) return;
+
+      const restImg = entries.find(([name]) => name === 'rest')?.[1];
+      if (!restImg) return;
+
+      for (const [name, img] of entries) {
+        if (img) upload(name, img);
+      }
+      buildHitMap(restImg);
       syncCanvasSize();
-      fallback.style.visibility = 'hidden';
       ready = true;
       tStart = performance.now();
+      last = tStart;
+      fadeT = tStart - fadeMs;
       nextBlink = tStart + 2400;
+      // Paint first complete animated frame before fading canvas in
+      drawMesh(tStart);
+      setCanvasReady(true);
       rafId = requestAnimationFrame(frame);
-
-      await Promise.all(
-        Object.entries(PORTRAIT_FRAMES)
-          .filter(([name]) => name !== 'rest')
-          .map(async ([name, src]) => {
-            const img = await loadImg(src);
-            if (img && !disposed) upload(name, img);
-          })
-      );
     })();
 
     return () => {
@@ -1063,6 +1129,8 @@ export function LivingPortrait() {
       cancelAnimationFrame(rafId);
       io.disconnect();
       ro.disconnect();
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('pointermove', onPointerMove);
       wrap.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onRelease);
@@ -1084,16 +1152,20 @@ export function LivingPortrait() {
   }, []);
 
   return (
-    <div ref={wrapRef} className="hero-portrait-wrap pointer-events-auto" id="magnetWrap">
+    <div
+      ref={wrapRef}
+      role="img"
+      aria-label="Zaryab Khan — interactive living portrait"
+      className="hero-portrait-wrap pointer-events-auto"
+      id="magnetWrap"
+    >
       <div className="hero-portrait-inner" id="magnetInner">
-        <img
-          ref={fallbackRef}
-          id="faceFallback"
-          src={PORTRAIT_FRAMES.rest}
-          alt="Zaryab Khan — interactive living portrait"
-          draggable={false}
+        <canvas
+          ref={canvasRef}
+          id="faceGl"
+          aria-hidden="true"
+          className={`transition-opacity duration-300 ${canvasReady ? 'opacity-100' : 'opacity-0'}`}
         />
-        <canvas ref={canvasRef} id="faceGl" aria-hidden="true" />
         <div id="faceProps" aria-hidden="true">
           <svg ref={flyRef} id="faceFly" viewBox="0 0 32 32">
             <path

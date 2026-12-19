@@ -7,17 +7,17 @@ interface AboutSectionProps {
 }
 
 const ABOUT_COPY =
-  'I am Zaryab Khan, a Website Designer and Manager at Qurtuba Builders and Developers, a real estate builders society in Karachi, Pakistan. Working for the last 10 years, I combine website designing, real estate management, marketing strategies, and accurate data entry to help businesses and societies operate smoothly and stand out.';
+  'Over the past decade, I have worked at the intersection of website design, digital promotion, and everyday business operations. Backed by a BS in Computer Science and an Aptech Software Diploma, I listen closely to what clients actually need—turning ideas into dependable websites, clear records, and focused marketing that supports real business growth.';
 
 const PERSONAL_DETAILS = [
   { label: 'Full Name', value: 'Zaryab Khan' },
   { label: 'Current Role', value: 'Manager & Website Designer' },
   { label: 'Company', value: 'Qurtuba Builders and Developers' },
-  { label: 'Experience', value: '10 Years' },
+  { label: 'Experience', value: '10 Years (Marketing, Web & Operations)' },
+  { label: 'Education', value: 'BSCS (2018) · Software Diploma (2015)' },
   { label: 'Date of Birth', value: '25 March 1994' },
-  { label: 'Marital Status', value: 'Married' },
-  { label: 'Address', value: 'Scheme 33, PTV Society, Karachi, Pakistan' },
-  { label: 'Contact', value: '03352922493', href: 'tel:03352922493' },
+  { label: 'Location', value: 'Scheme 33, PTV Society, Karachi, Pakistan' },
+  { label: 'Direct Contact', value: '03352922493', href: 'tel:03352922493' },
 ];
 
 export function AboutSection({ onContactClick }: AboutSectionProps) {
@@ -40,7 +40,7 @@ export function AboutSection({ onContactClick }: AboutSectionProps) {
 
           <AnimatedText
             text={ABOUT_COPY}
-            className="text-[#D7E2EA] font-medium text-center leading-relaxed max-w-[680px]"
+            className="text-[#D7E2EA] font-medium text-center leading-relaxed max-w-[700px]"
             style={{ fontSize: 'clamp(1rem, 2vw, 1.35rem)' }}
           />
         </div>

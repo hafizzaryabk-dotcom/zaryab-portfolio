@@ -1,0 +1,135 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Hardened Primitives ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'hafizzaryabk@gmail.com';
+    }
+
+    function isValidService(serviceName) {
+      return serviceName is string && serviceName in [
+        'Website Design & Development',
+        'Website Management',
+        'Social Media Marketing',
+        'Digital Marketing',
+        'Business Solutions',
+        'IT Support',
+        'Real Estate Services',
+        'Data Entry'
+      ];
+    }
+
+    function isValidStatus(status) {
+      return status is string && status in ['new', 'replied', 'archived'];
+    }
+
+    // Standalone Validation Blueprint (invoked on both create and update)
+    function isValidInquiry(data) {
+      return data.keys().hasAll([
+          'name',
+          'email',
+          'phone',
+          'service',
+          'message',
+          'status',
+          'source',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name',
+          'email',
+          'phone',
+          'service',
+          'message',
+          'status',
+          'source',
+          'adminNotes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 180 &&
+          data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$') &&
+        data.phone is string && data.phone.size() <= 40 &&
+        isValidService(data['service']) &&
+        data.message is string && data.message.size() >= 10 && data.message.size() <= 4000 &&
+        isValidStatus(data.status) &&
+        data.source is string && data.source == 'portfolio' &&
+        (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 1000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---- Client Inquiries (PII Isolated to Verified Admin) ----
+    match /inquiries/{inquiryId} {
+      // Public contact form submission (strictly validated, no shadow fields, server timestamps only)
+      allow create: if isValidId(inquiryId) &&
+        isValidInquiry(incoming()) &&
+        incoming().keys().hasOnly([
+          'name',
+          'email',
+          'phone',
+          'service',
+          'message',
+          'status',
+          'source',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        incoming().status == 'new' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      // Single-document read restricted strictly to the verified admin
+      allow get: if isValidId(inquiryId) && isAdmin();
+
+      // Collection listing restricted strictly to the verified admin
+      allow list: if isAdmin();
+
+      // Action-based update restricted strictly to the verified admin; client-submitted fields stay immutable
+      allow update: if isAdmin() &&
+        isValidId(inquiryId) &&
+        isValidInquiry(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt']) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().name == existing().name &&
+        incoming().email == existing().email &&
+        incoming().phone == existing().phone &&
+        incoming()['service'] == existing()['service'] &&
+        incoming().message == existing().message &&
+        incoming().source == existing().source &&
+        incoming().updatedAt == request.time;
+
+      // Delete restricted strictly to the verified admin
+      allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+  }
+}

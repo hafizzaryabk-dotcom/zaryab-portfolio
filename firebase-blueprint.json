@@ -1,0 +1,92 @@
+{
+  "entities": {
+    "Inquiry": {
+      "title": "Inquiry",
+      "description": "A client inquiry submitted through the portfolio contact form.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Full name of the prospective client.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Reply-to email address provided by the client.",
+          "minLength": 5,
+          "maxLength": 180,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Optional phone or WhatsApp number.",
+          "maxLength": 40
+        },
+        "service": {
+          "type": "string",
+          "description": "Requested service category.",
+          "enum": [
+            "Website Design & Development",
+            "Website Management",
+            "Social Media Marketing",
+            "Digital Marketing",
+            "Business Solutions",
+            "IT Support",
+            "Real Estate Services",
+            "Data Entry"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "description": "Project details and scope.",
+          "minLength": 10,
+          "maxLength": 4000
+        },
+        "status": {
+          "type": "string",
+          "description": "Workflow state managed by the portfolio owner.",
+          "enum": ["new", "replied", "archived"]
+        },
+        "source": {
+          "type": "string",
+          "description": "Originating form identifier.",
+          "enum": ["portfolio"]
+        },
+        "adminNotes": {
+          "type": "string",
+          "description": "Optional internal notes added by the portfolio owner after submission.",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded when the inquiry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp recorded on creation and admin updates."
+        }
+      },
+      "required": [
+        "name",
+        "email",
+        "phone",
+        "service",
+        "message",
+        "status",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/Inquiry" },
+      "description": "Publicly creatable (strictly validated) client contact inquiries; readable, updatable, and deletable solely by the verified portfolio owner (hafizzaryabk@gmail.com)."
+    }
+  }
+}
